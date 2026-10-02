@@ -19,6 +19,7 @@ import { BillingModule } from './billing/billing.module';
 import { SearchModule } from './search/search.module';
 import { BlogModule } from './blog/blog.module';
 import { DigestModule } from './digest/digest.module';
+import { AccountModule } from './account/account.module';
 
 @Module({
   imports: [
@@ -39,6 +40,7 @@ import { DigestModule } from './digest/digest.module';
     SearchModule,
     BlogModule,
     DigestModule,
+    AccountModule,
   ],
   controllers: [AppController],
   providers: [
