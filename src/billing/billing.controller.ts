@@ -46,6 +46,17 @@ export class BillingController {
     return this.billingService.getStatus(request.user.id);
   }
 
+  // Called by the mobile app's "no active plan" screen. The app itself can't
+  // show how to pay (store rules), so the instructions go out by email.
+  @Post('plan-info-email')
+  @UseGuards(SupabaseAuthGuard)
+  planInfoEmail(@Req() request: AuthenticatedRequest) {
+    return this.billingService.sendPlanInfoEmail(
+      request.user.id,
+      request.user.email ?? '',
+    );
+  }
+
   // No SupabaseAuthGuard — Stripe calls this directly, authenticated by the
   // webhook signature instead of a user session.
   @Post('webhook')

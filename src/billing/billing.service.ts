@@ -4,11 +4,14 @@ import { ConfigService } from '@nestjs/config';
 import type Stripe from 'stripe';
 import { SupabaseService } from '../supabase/supabase.service';
 import { StripeService } from '../stripe/stripe.service';
+import { MailService } from '../support/mail.service';
 
 type SubscriptionStatus =
   'incomplete' | 'trialing' | 'active' | 'past_due' | 'canceled' | 'unpaid';
 export type Plan = 'monthly' | 'yearly';
 const TRIAL_DAYS = 15;
+// At most one "how to get a plan" email per coach per week.
+const PLAN_INFO_EMAIL_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class BillingService {
@@ -21,6 +24,7 @@ export class BillingService {
     private readonly config: ConfigService,
     private readonly supabaseService: SupabaseService,
     private readonly stripeService: StripeService,
+    private readonly mailService: MailService,
   ) {
     this.stripe = this.stripeService.client;
     this.priceIds = {
@@ -199,6 +203,51 @@ export class BillingService {
       enforced,
       hasAccess,
     };
+  }
+
+  async sendPlanInfoEmail(userId: string, email: string) {
+    const { hasAccess } = await this.getStatus(userId);
+    if (hasAccess || !email) return { sent: false };
+
+    const admin = this.supabaseService.getClient().auth.admin;
+    const { data, error } = await admin.getUserById(userId);
+    if (error) throw error;
+    const appMetadata = data.user.app_metadata ?? {};
+    const lastSent = Date.parse(
+      String(appMetadata.plan_info_email_sent_at ?? ''),
+    );
+    if (!Number.isNaN(lastSent) && Date.now() - lastSent < PLAN_INFO_EMAIL_INTERVAL_MS) {
+      return { sent: false };
+    }
+
+    const name = String(data.user.user_metadata?.full_name ?? '').trim();
+    await this.mailService.send(
+      email,
+      'Choose your FORCOACH plan',
+      [
+        `Hi${name ? ` ${name.split(' ')[0]}` : ''},`,
+        '',
+        'Thanks for joining FORCOACH. To start using the app, choose your plan on our website:',
+        '',
+        `${this.webOrigin}/subscribe`,
+        '',
+        `Log in with ${email}, pick monthly or yearly, and your ${TRIAL_DAYS}-day free trial starts straight away.`,
+        'Then open the app again and tap Refresh.',
+        '',
+        'Questions? Just reply to this email.',
+        '',
+        'The FORCOACH team',
+      ].join('
+'),
+    );
+
+    await admin.updateUserById(userId, {
+      app_metadata: {
+        ...appMetadata,
+        plan_info_email_sent_at: new Date().toISOString(),
+      },
+    });
+    return { sent: true };
   }
 
   verifyWebhookSignature(payload: Buffer, signature: string): Stripe.Event {
