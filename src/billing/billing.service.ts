@@ -237,8 +237,7 @@ export class BillingService {
         'Questions? Just reply to this email.',
         '',
         'The FORCOACH team',
-      ].join('
-'),
+      ].join('\n'),
     );
 
     await admin.updateUserById(userId, {
