@@ -119,9 +119,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderColor: BORDER,
   },
-  colDate: { width: '18%' },
-  colTitle: { width: '40%' },
-  colHours: { width: '14%', textAlign: 'right' },
+  colDate: { width: '15%' },
+  colTime: { width: '15%' },
+  colTitle: { width: '30%' },
+  colHours: { width: '12%', textAlign: 'right' },
   colRate: { width: '14%', textAlign: 'right' },
   colAmount: { width: '14%', textAlign: 'right' },
   tableHeaderText: {
@@ -200,12 +201,29 @@ function makeCurrencyFormatter(currency: CurrencyCode) {
     );
 }
 
-function formatDate(value: string): string {
+// Class dates take the coach's zone; invoice-level dates (period, due,
+// issue) are left in the server's zone as before, since the web stores those
+// as UTC midnights.
+function formatDate(value: string, timeZone?: string): string {
   return new Intl.DateTimeFormat('en-GB', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
+    timeZone,
   }).format(new Date(value));
+}
+
+// Class time as "14:00-15:00" in the coach's timezone. The end isn't stored
+// on the line item, but start + snapshotted duration gives it exactly.
+function formatTimeRange(start: string, hours: number, timeZone: string): string {
+  const time = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone,
+  });
+  const startDate = new Date(start);
+  const endDate = new Date(startDate.getTime() + Math.round(hours * 60) * 60_000);
+  return `${time.format(startDate)}-${time.format(endDate)}`;
 }
 
 export function InvoicePdf({
@@ -213,11 +231,13 @@ export function InvoicePdf({
   lineItems,
   coach,
   currency = 'EUR',
+  timeZone = 'Europe/Paris',
 }: {
   invoice: Invoice;
   lineItems: LineItem[];
   coach: InvoicePdfCoach;
   currency?: CurrencyCode;
+  timeZone?: string;
 }) {
   const formatCurrency = makeCurrencyFormatter(currency);
 
@@ -276,6 +296,7 @@ export function InvoicePdf({
         <View style={styles.table}>
           <View style={styles.tableHeaderRow}>
             <Text style={[styles.tableHeaderText, styles.colDate]}>Date</Text>
+            <Text style={[styles.tableHeaderText, styles.colTime]}>Time</Text>
             <Text style={[styles.tableHeaderText, styles.colTitle]}>Class</Text>
             <Text style={[styles.tableHeaderText, styles.colHours]}>Duration</Text>
             <Text style={[styles.tableHeaderText, styles.colRate]}>Rate</Text>
@@ -284,7 +305,10 @@ export function InvoicePdf({
           {lineItems.map((item) => (
             <View key={item.id} style={styles.tableRow}>
               <Text style={[styles.tableCellText, styles.colDate]}>
-                {formatDate(item.event_date)}
+                {formatDate(item.event_date, timeZone)}
+              </Text>
+              <Text style={[styles.tableCellText, styles.colTime]}>
+                {formatTimeRange(item.event_date, item.hours, timeZone)}
               </Text>
               <Text style={[styles.tableCellText, styles.colTitle]}>
                 {item.title}

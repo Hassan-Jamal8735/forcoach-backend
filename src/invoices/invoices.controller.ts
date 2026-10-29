@@ -38,6 +38,7 @@ export class InvoicesController {
   async exportZip(
     @Req() request: AuthenticatedRequest,
     @Query('year') year: string,
+    @Query('tz') tz: string | undefined,
     @Res() res: Response,
   ) {
     const targetYear = Number(year) || new Date().getFullYear();
@@ -59,6 +60,7 @@ export class InvoicesController {
 
     const coach = this.buildCoachInfo(request);
     const currency = this.buildCurrency(request);
+    const timeZone = this.resolveTimeZone(request, tz);
 
     for (const inv of invoices) {
       const { lineItems } = await this.invoicesService.findOne(
@@ -66,7 +68,7 @@ export class InvoicesController {
         inv.id,
       );
       const buffer = await renderToBuffer(
-        InvoicePdf({ invoice: inv, lineItems, coach, currency }),
+        InvoicePdf({ invoice: inv, lineItems, coach, currency, timeZone }),
       );
       const filename = `${inv.invoice_number ?? inv.id}.pdf`;
       archive.append(buffer, { name: filename });
@@ -128,6 +130,7 @@ export class InvoicesController {
   async downloadPdf(
     @Req() request: AuthenticatedRequest,
     @Param('id') id: string,
+    @Query('tz') tz: string | undefined,
     @Res() res: Response,
   ) {
     const { invoice, lineItems } = await this.invoicesService.findOne(
@@ -141,6 +144,7 @@ export class InvoicesController {
         lineItems,
         coach: this.buildCoachInfo(request),
         currency: this.buildCurrency(request),
+        timeZone: this.resolveTimeZone(request, tz),
       }),
     );
 
@@ -163,6 +167,24 @@ export class InvoicesController {
       bankAddress: (metadata?.bank_address as string | undefined) ?? null,
       bankPhone: (metadata?.bank_phone as string | undefined) ?? null,
     };
+  }
+
+  // The server runs in UTC, so class dates/times on the PDF have to be
+  // formatted in the coach's own zone: the device/browser zone the client
+  // sends, else the one saved on their profile, else Paris.
+  private resolveTimeZone(request: AuthenticatedRequest, tz?: string) {
+    const metadata = request.user.user_metadata as Record<string, unknown>;
+    const candidates = [tz, metadata?.timezone as string | undefined];
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      try {
+        new Intl.DateTimeFormat('en-GB', { timeZone: candidate });
+        return candidate;
+      } catch {
+        // not a valid IANA zone; try the next one
+      }
+    }
+    return 'Europe/Paris';
   }
 
   private buildCurrency(request: AuthenticatedRequest) {
