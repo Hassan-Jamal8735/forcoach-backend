@@ -77,6 +77,45 @@ export type Database = {
         };
         Relationships: [];
       };
+      apple_subscriptions: {
+        Row: {
+          original_transaction_id: string;
+          user_id: string;
+          product_id: string;
+          plan: string;
+          status: string;
+          environment: string;
+          expires_at: string;
+          auto_renew: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          original_transaction_id: string;
+          user_id: string;
+          product_id: string;
+          plan: string;
+          status: string;
+          environment: string;
+          expires_at: string;
+          auto_renew?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          original_transaction_id?: string;
+          user_id?: string;
+          product_id?: string;
+          plan?: string;
+          status?: string;
+          environment?: string;
+          expires_at?: string;
+          auto_renew?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
       calendar_connections: {
         Row: {
           access_token: string | null;

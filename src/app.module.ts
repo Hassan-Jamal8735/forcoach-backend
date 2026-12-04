@@ -19,6 +19,7 @@ import { BillingModule } from './billing/billing.module';
 import { SearchModule } from './search/search.module';
 import { BlogModule } from './blog/blog.module';
 import { DigestModule } from './digest/digest.module';
+import { AppleModule } from './apple/apple.module';
 import { AccountModule } from './account/account.module';
 
 @Module({
@@ -37,6 +38,7 @@ import { AccountModule } from './account/account.module';
     SupportModule,
     AdminModule,
     BillingModule,
+    AppleModule,
     SearchModule,
     BlogModule,
     DigestModule,

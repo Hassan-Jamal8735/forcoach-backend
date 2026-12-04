@@ -1,4 +1,9 @@
 import { isAllowedAppReturnUrl } from '../common/app-return';
+import {
+  appleGrantsAccess,
+  appleMayCharge,
+  getAppleSubscription,
+} from '../apple/apple-access';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type Stripe from 'stripe';
@@ -107,6 +112,16 @@ export class BillingService {
     plan: Plan,
     returnTo?: string,
   ) {
+    const apple = await getAppleSubscription(
+      this.supabaseService.getClient(),
+      userId,
+    );
+    if (apple && appleMayCharge(apple)) {
+      throw new BadRequestException(
+        'Your plan is billed by Apple. Manage it in your App Store subscriptions.',
+      );
+    }
+
     const customerId = await this.getOrCreateCustomer(userId, email);
 
     // Stripe won't allow allow_promotion_codes and a pre-applied discount on
@@ -178,11 +193,28 @@ export class BillingService {
     const overrideActive =
       !!row?.admin_override_until &&
       new Date(row.admin_override_until).getTime() > Date.now();
+    const stripeActive = status === 'active' || status === 'trialing';
+    const apple = await getAppleSubscription(
+      this.supabaseService.getClient(),
+      userId,
+    );
     const hasAccess =
       !enforced ||
       overrideActive ||
-      status === 'active' ||
-      status === 'trialing';
+      stripeActive ||
+      (!!apple && appleGrantsAccess(apple));
+
+    // Which store the coach's plan is with: a live Stripe plan first, then an
+    // Apple plan that Apple is (or may still be) charging for.
+    const applePlan =
+      apple && !stripeActive && appleMayCharge(apple) ? apple : null;
+    const source: 'stripe' | 'apple' | 'granted' | null = applePlan
+      ? 'apple'
+      : stripeActive || status === 'past_due'
+        ? 'stripe'
+        : overrideActive
+          ? 'granted'
+          : null;
 
     const { data: settings } = await this.supabaseService
       .getClient()
@@ -192,12 +224,21 @@ export class BillingService {
       .maybeSingle();
 
     return {
-      status,
-      currentPeriodEnd: row?.current_period_end ?? null,
-      cancelAtPeriodEnd: row?.cancel_at_period_end ?? false,
+      source,
+      // Grace = Apple is retrying a failed payment while access continues.
+      status:
+        applePlan?.status === 'grace'
+          ? 'past_due'
+          : (applePlan?.status ?? status),
+      currentPeriodEnd: applePlan
+        ? applePlan.expires_at
+        : (row?.current_period_end ?? null),
+      cancelAtPeriodEnd: applePlan
+        ? !applePlan.auto_renew
+        : (row?.cancel_at_period_end ?? false),
       promoCode: row?.promo_code ?? null,
       discountPercentOff: row?.discount_percent_off ?? null,
-      plan: (row?.plan as Plan | undefined) ?? null,
+      plan: applePlan?.plan ?? (row?.plan as Plan | undefined) ?? null,
       yearlyDiscountPercentOff: settings?.yearly_discount_percent_off ?? null,
       adminOverrideUntil: row?.admin_override_until ?? null,
       enforced,

@@ -1,3 +1,8 @@
+import {
+  appleGrantsAccess,
+  getAppleSubscription,
+  type AppleSubscriptionRow,
+} from '../apple/apple-access';
 import { Injectable } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
 
@@ -58,20 +63,40 @@ export class AdminService {
         .is('read_at', null);
     if (unreadError) throw unreadError;
 
-    const { count: activeSubscriptions, error: subsError } =
-      await this.supabaseService
-        .getClient()
-        .from('subscriptions')
-        .select('id', { count: 'exact', head: true })
-        .in('status', ['active', 'trialing']);
-    if (subsError) throw subsError;
-
-    const { data: subscriptions, error: subsListError } =
+    const { data: stripeSubscriptions, error: subsListError } =
       await this.supabaseService
         .getClient()
         .from('subscriptions')
         .select('user_id, status');
     if (subsListError) throw subsListError;
+
+    // A live Apple plan replaces the coach's Stripe row in the stats. Sandbox
+    // ones (TestFlight, App Review) aren't real customers.
+    const { data: appleRows, error: appleError } = await this.supabaseService
+      .getClient()
+      .from('apple_subscriptions')
+      .select('*')
+      .eq('environment', 'Production');
+    if (appleError) throw appleError;
+    const byUser = new Map<string, { user_id: string; status: string }>();
+    for (const s of stripeSubscriptions ?? []) {
+      byUser.set(s.user_id as string, {
+        user_id: s.user_id as string,
+        status: s.status as string,
+      });
+    }
+    for (const a of (appleRows ?? []) as AppleSubscriptionRow[]) {
+      if (appleGrantsAccess(a)) {
+        byUser.set(a.user_id, {
+          user_id: a.user_id,
+          status: a.status === 'trialing' ? 'trialing' : 'active',
+        });
+      }
+    }
+    const subscriptions = Array.from(byUser.values());
+    const activeSubscriptions = subscriptions.filter(
+      (s) => s.status === 'active' || s.status === 'trialing',
+    ).length;
 
     const subscriptionBreakdown = this.buildSubscriptionBreakdown(
       subscriptions ?? [],
@@ -110,7 +135,7 @@ export class AdminService {
       totalClasses,
       totalInvoices,
       unreadSupportCount: unreadSupportCount ?? 0,
-      activeSubscriptions: activeSubscriptions ?? 0,
+      activeSubscriptions,
       signupTrend: this.buildSignupTrend(users),
       subscriptionBreakdown,
       activeCoaches30d,
@@ -203,6 +228,9 @@ export class AdminService {
             .maybeSingle(),
         ]);
 
+        const apple = await getAppleSubscription(client, u.id);
+        const appleLive = apple && appleGrantsAccess(apple) ? apple : null;
+
         return {
           id: u.id,
           email: u.email,
@@ -213,12 +241,18 @@ export class AdminService {
           classCount: classCount ?? 0,
           invoiceCount: invoiceCount ?? 0,
           unreadSupportCount: unreadSupportCount ?? 0,
-          subscriptionStatus: subscription?.status ?? 'none',
+          subscriptionStatus: appleLive
+            ? appleLive.status === 'grace'
+              ? 'past_due'
+              : appleLive.status
+            : (subscription?.status ?? 'none'),
           promoCode: subscription?.promo_code ?? null,
           discountPercentOff: subscription?.discount_percent_off ?? null,
           discountDuration: subscription?.discount_duration ?? null,
           adminOverrideUntil: subscription?.admin_override_until ?? null,
-          accessReason: this.describeAccess(subscription),
+          accessReason: appleLive
+            ? `Apple, ${appleLive.plan}${appleLive.environment === 'Sandbox' ? ' (test purchase)' : ''}`
+            : this.describeAccess(subscription),
         };
       }),
     );
