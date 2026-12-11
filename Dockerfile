@@ -14,6 +14,8 @@ FROM node:22-alpine AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+# Type-checking the Google APIs typings needs more than Node's default heap.
+ENV NODE_OPTIONS=--max-old-space-size=3072
 RUN npm run build && npm prune --omit=dev
 
 # ---- runtime -------------------------------------------------------------
