@@ -12,7 +12,7 @@ export class GoogleCalendarSyncScheduler {
     private readonly googleCalendarService: GoogleCalendarService,
   ) {}
 
-  @Cron(CronExpression.EVERY_6_HOURS)
+  @Cron(CronExpression.EVERY_HOUR)
   async syncAllConnectedCalendars() {
     const { data: connections, error } = await this.supabaseService
       .getClient()
@@ -36,7 +36,7 @@ export class GoogleCalendarSyncScheduler {
       try {
         const result = await this.googleCalendarService.sync(user_id);
         this.logger.log(
-          `Synced user ${user_id}: ${result.created} new, ${result.updated} updated`,
+          `Synced user ${user_id}: ${result.created} new, ${result.updated} updated, ${result.removed} removed`,
         );
       } catch (err) {
         this.logger.error(

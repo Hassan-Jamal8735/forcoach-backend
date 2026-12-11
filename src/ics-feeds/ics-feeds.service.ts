@@ -10,6 +10,7 @@ import { UpdateIcsFeedDto } from './dto/update-ics-feed.dto';
 import { UploadIcsDto } from './dto/upload-ics.dto';
 import { parseIcsText, type ParsedIcsEvent } from './ics-parse';
 import { resolveStudioForImport } from '../events/studio-matcher';
+import { removeStaleSyncedEvents } from '../events/stale-events';
 import type {
   TablesInsert,
   TablesUpdate,
@@ -286,17 +287,21 @@ export class IcsFeedsService {
         item: ical.CalendarComponent | ical.VCalendar | undefined,
       ): item is ical.VEvent => !!item && item.type === 'VEVENT';
 
-      const usable = Object.values(parsed)
-        .filter(isVEvent)
-        .filter(
-          (item) =>
-            item.status !== 'CANCELLED' &&
-            !!item.uid &&
-            !!item.start &&
-            !!item.end &&
-            item.start.getTime() >= timeMin &&
-            item.start.getTime() <= timeMax,
-        );
+      const vevents = Object.values(parsed).filter(isVEvent);
+      const usable = vevents.filter(
+        (item) =>
+          item.status !== 'CANCELLED' &&
+          !!item.uid &&
+          !!item.start &&
+          !!item.end &&
+          item.start.getTime() >= timeMin &&
+          item.start.getTime() <= timeMax,
+      );
+      const cancelledIds = new Set(
+        vevents
+          .filter((item) => item.status === 'CANCELLED' && !!item.uid)
+          .map((item) => item.uid),
+      );
 
       const externalIds = usable.map((item) => item.uid);
       const { data: existingRows, error: existingError } = await client_
@@ -363,6 +368,17 @@ export class IcsFeedsService {
         created = toInsert.length;
       }
 
+      // Classes cancelled or removed at the source go from FORCOACH too.
+      const removed = await removeStaleSyncedEvents(client_, {
+        userId,
+        source: 'ics',
+        icsFeedId: feed.id,
+        liveIds: new Set(externalIds),
+        cancelledIds,
+        windowStart: new Date(timeMin),
+        windowEnd: new Date(timeMax),
+      });
+
       const finishedAt = new Date().toISOString();
       const finalUpdate: ImportActivityUpdate = {
         status: 'success',
@@ -385,7 +401,7 @@ export class IcsFeedsService {
         .update({ last_synced_at: finishedAt })
         .eq('id', feed.id);
 
-      return { activity: finishedActivity, created, updated };
+      return { activity: finishedActivity, created, updated, removed };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Sync failed';
       await client_

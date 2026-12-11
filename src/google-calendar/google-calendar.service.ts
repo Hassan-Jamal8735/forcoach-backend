@@ -9,6 +9,7 @@ import { SupabaseService } from '../supabase/supabase.service';
 import { GoogleOAuthStateService } from './google-oauth-state.service';
 import { SelectCalendarDto } from './dto/select-calendar.dto';
 import { resolveStudioForImport } from '../events/studio-matcher';
+import { removeStaleSyncedEvents } from '../events/stale-events';
 import type {
   TablesInsert,
   TablesUpdate,
@@ -242,6 +243,8 @@ export class GoogleCalendarService {
           timeMin,
           timeMax,
           singleEvents: true,
+          // Include cancelled instances, so cancellations can be removed here.
+          showDeleted: true,
           orderBy: 'startTime',
           maxResults: 2500,
           pageToken,
@@ -252,6 +255,11 @@ export class GoogleCalendarService {
 
       const usable = items.filter(
         (item) => item.id && item.status !== 'cancelled',
+      );
+      const cancelledIds = new Set(
+        items
+          .filter((item) => item.id && item.status === 'cancelled')
+          .map((item) => item.id!),
       );
       const externalIds = usable.map((item) => item.id!);
 
@@ -321,6 +329,16 @@ export class GoogleCalendarService {
         created = toInsert.length;
       }
 
+      // Classes cancelled or deleted in Google Calendar go from FORCOACH too.
+      const removed = await removeStaleSyncedEvents(client_, {
+        userId,
+        source: 'google_calendar',
+        liveIds: new Set(externalIds),
+        cancelledIds,
+        windowStart: new Date(timeMin),
+        windowEnd: new Date(timeMax),
+      });
+
       const finishedAt = new Date().toISOString();
       const finalUpdate: ImportActivityUpdate = {
         status: 'success',
@@ -343,7 +361,7 @@ export class GoogleCalendarService {
         .update({ last_synced_at: finishedAt })
         .eq('id', connection.id);
 
-      return { activity: finishedActivity, created, updated };
+      return { activity: finishedActivity, created, updated, removed };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Sync failed';
       await client_

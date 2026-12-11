@@ -12,7 +12,7 @@ export class IcsFeedsSyncScheduler {
     private readonly icsFeedsService: IcsFeedsService,
   ) {}
 
-  @Cron(CronExpression.EVERY_6_HOURS)
+  @Cron(CronExpression.EVERY_HOUR)
   async syncAllFeeds() {
     const { data: feeds, error } = await this.supabaseService
       .getClient()
@@ -30,7 +30,7 @@ export class IcsFeedsSyncScheduler {
       try {
         const result = await this.icsFeedsService.sync(user_id, id);
         this.logger.log(
-          `Synced feed ${id} for user ${user_id}: ${result.created} new, ${result.updated} updated`,
+          `Synced feed ${id} for user ${user_id}: ${result.created} new, ${result.updated} updated, ${result.removed} removed`,
         );
       } catch (err) {
         this.logger.error(
